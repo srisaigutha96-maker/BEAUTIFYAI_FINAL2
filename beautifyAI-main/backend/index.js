@@ -14,7 +14,7 @@ const { v4: uuidv4 } = require('uuid');
 const FormData = require('form-data');
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 3001 || 10000;
 
 // ── Configuration ─────────────────────────────────────────────────────
 const TEMP_DIR = path.join(__dirname, 'temp_images');
@@ -272,38 +272,64 @@ app.post('/chat', async (req, res) => {
 
 // ── POST /api/signup ──────────────────────────────────────────────────
 app.post('/api/signup', async (req, res) => {
-  const { name = '', email, password } = req.body;
+  try {
+    console.log("Signup request received");
+    console.log(req.body);
 
-  // Validation
-  if (!email || !email.includes('@')) {
-    return res.status(400).json({ success: false, message: 'Please enter a valid email address.' });
+    const { name = '', email, password } = req.body;
+
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a valid email address.'
+      });
+    }
+
+    if (!password || password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 8 characters.'
+      });
+    }
+
+    const existing = db.prepare(
+      'SELECT id FROM users WHERE email = ?'
+    ).get(email.toLowerCase().trim());
+
+    console.log("Existing user:", existing);
+
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message: 'Email already exists'
+      });
+    }
+
+    const password_hash = await bcrypt.hash(password, 12);
+
+    const result = db.prepare(
+      'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)'
+    ).run(
+      name.trim(),
+      email.toLowerCase().trim(),
+      password_hash
+    );
+
+    console.log("User inserted:", result);
+
+    return res.status(201).json({
+      success: true,
+      message: 'Account created successfully'
+    });
+
+  } catch (err) {
+    console.error("SIGNUP ERROR:", err);
+
+    return res.status(500).json({
+      success: false,
+      message: err.message
+    });
   }
-  if (!password || password.length < 8) {
-    return res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
-  }
-
-  // Check if email already exists
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email.toLowerCase().trim());
-  if (existing) {
-    return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
-  }
-
-  // Hash the password with bcrypt (12 rounds)
-  const password_hash = await bcrypt.hash(password, 12);
-
-  // Insert new user
-  const stmt = db.prepare(
-    'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)'
-  );
-  const result = stmt.run(name.trim(), email.toLowerCase().trim(), password_hash);
-
-  console.log(`✅ New user signed up: ${email}`);
-
-  return res.status(201).json({
-    success: true,
-    message: 'Account created successfully!',
-    user: { id: result.lastInsertRowid, email: email.toLowerCase().trim(), name: name.trim() },
-  });
 });
 
 // ── POST /api/login ───────────────────────────────────────────────────
