@@ -11,9 +11,10 @@ const { exec, spawn } = require('child_process');
 const multer = require('multer');
 const axios = require('axios');
 const { v4: uuidv4 } = require('uuid');
+const FormData = require('form-data');
 
 const app = express();
-const PORT = 3001;
+const PORT = process.env.PORT || 3001;
 
 // ── Configuration ─────────────────────────────────────────────────────
 const TEMP_DIR = path.join(__dirname, 'temp_images');
@@ -51,9 +52,16 @@ setInterval(cleanTempImages, 3600000);
 
 // ── Middleware ────────────────────────────────────────────────────────
 app.use(cors({
-  origin: ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:3005', 'http://localhost:5500'],
+  origin: [
+    "https://beautifyai-final-1-gsfr.vercel.app",
+    "https://beautifyai-final-1-gsfr-srisaigutha96-makers-projects.vercel.app",
+    "http://localhost:5173",
+    "http://localhost:3000"
+  ],
   credentials: true,
+  methods: ["GET","POST","PUT","DELETE","OPTIONS"]
 }));
+app.options("*", cors());
 app.use(express.json());
 
 // ── Email Configuration ───────────────────────────────────────────────
@@ -155,156 +163,97 @@ app.post('/beautify', upload.single('image'), async (req, res) => {
 
   const intensity = req.body.intensity || 0.5;
   const inputPath = req.file.path;
-  const outputFileName = `enhanced_${uuidv4()}.jpg`;
-  const outputPath = path.join(TEMP_DIR, outputFileName);
   
   console.log(`[BeautifyAI]    Image: ${req.file.originalname}, Intensity: ${intensity}`);
 
-  // Check if model exists
-  const checkpointFull = path.join(MODEL_DIR, CHECKPOINT_PATH);
-  if (!fs.existsSync(checkpointFull)) {
-    console.warn(`[BeautifyAI] ⚠️ Model not found at ${checkpointFull}`);
-    return _fallbackResponse(res, inputPath, `Model checkpoint not found at ${CHECKPOINT_PATH}. Showing original.`);
-  }
+  try {
+    const form = new FormData();
+    form.append('image', fs.createReadStream(inputPath), req.file.originalname);
+    form.append('intensity', intensity.toString());
 
-  // EXACT COMMAND: python inference.py -i [input] -o [output] -intensity [val] -w checkpoint/checkpoint_epoch_24.pth
-  const cmd = `python inference.py -i "${inputPath}" -o "${outputPath}" -intensity ${intensity} -w "${CHECKPOINT_PATH}"`;
-  
-  console.log(`[BeautifyAI] 🚀 Launching inference: ${cmd}`);
+    const fastapiUrl = `http://127.0.0.1:${process.env.FASTAPI_PORT || 8000}/beautify`;
+    console.log(`[BeautifyAI] 🚀 Proxying /beautify request to FastAPI: ${fastapiUrl}`);
+    
+    const response = await axios.post(fastapiUrl, form, {
+      headers: {
+        ...form.getHeaders()
+      },
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity
+    });
 
-  exec(cmd, { cwd: MODEL_DIR, timeout: 300000 }, (error, stdout, stderr) => {
-    if (error) {
-      console.error(`[BeautifyAI] ❌ Inference failed: ${error.message}`);
-      console.error(`[BeautifyAI]    stderr: ${stderr}`);
+    _safeRemove(inputPath);
+    return res.json(response.data);
+  } catch (error) {
+    console.error(`[BeautifyAI] ❌ FastAPI proxy failed: ${error.message}`);
+    _safeRemove(inputPath);
+
+    if (error.response) {
+      const status = error.response.status;
+      const data = error.response.data;
+      console.error(`[BeautifyAI]    FastAPI responded with status ${status}:`, data);
       
-      if (stdout.includes("NO_FACE_DETECTED") || stderr.includes("NO_FACE_DETECTED")) {
-        _safeRemove(inputPath);
-        return res.status(400).json({ success: false, message: 'No human face detected in the image. Please upload a clear photo of a person.' });
+      if (status === 400) {
+        return res.status(400).json({ 
+          success: false, 
+          message: data.detail || 'No human face detected in the image. Please upload a clear photo of a person.' 
+        });
       }
-      
-      return _fallbackResponse(res, inputPath, `AI inference failed: ${error.message}`);
+      return res.status(status).json({ success: false, message: data.detail || 'Error from image processing engine.' });
     }
-
-    if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
-      console.error(`[BeautifyAI] ❌ Output file missing or empty.`);
-      return _fallbackResponse(res, inputPath, "AI model failed to generate output.");
-    }
-
-    try {
-      console.log(`[BeautifyAI] ✅ Inference succeeded. Output: ${outputFileName}`);
-      const encoded = _base64Encode(outputPath);
-      
-      _safeRemove(inputPath);
-      _safeRemove(outputPath);
-
-      return res.json({
-        success: true,
-        fallback: false,
-        message: `AI beautification applied at intensity ${intensity}`,
-        image_url: `data:image/jpeg;base64,${encoded}`,
-        status: 'success'
-      });
-    } catch (err) {
-      console.error(`[BeautifyAI] ❌ Error processing success response: ${err.message}`);
-      return _fallbackResponse(res, inputPath, "Error serving enhanced image.");
-    }
-  });
+    
+    return res.status(500).json({ success: false, message: `Failed to communicate with AI engine: ${error.message}` });
+  }
 });
 
 // ── CodeFormer API Beautify Endpoint ──────────────────────────────────
-app.post('/api/beautify', upload.single('image'), (req, res) => {
+app.post('/api/beautify', upload.single('image'), async (req, res) => {
   console.log(`[BeautifyAI] 📩 Received API BEAUTIFY request from ${req.ip}`);
   if (!req.file) {
     return res.status(400).json({ success: false, message: 'No image uploaded.' });
   }
 
-  const beforeFileName = `before_${uuidv4()}.jpg`;
-  const afterFileName = `after_${uuidv4()}.jpg`;
-  const beforePath = path.join(TEMP_DIR, beforeFileName);
-  const afterPath = path.join(TEMP_DIR, afterFileName);
-
-  // Maintain Before and After versions in temp_images
-  fs.copyFileSync(req.file.path, beforePath);
-
   const intensity = req.body.intensity || 0.5;
-  const child = spawn('python', ['main.py', '-i', req.file.path, '-o', afterPath, '-int', intensity], { cwd: __dirname });
+  const inputPath = req.file.path;
 
-  let outData = '';
-  child.stdout.on('data', data => { outData += data; console.log(`[CodeFormer]: ${data}`) });
-  child.stderr.on('data', data => { outData += data; console.error(`[CodeFormer Error]: ${data}`) });
+  try {
+    const form = new FormData();
+    form.append('image', fs.createReadStream(inputPath), req.file.originalname);
+    form.append('intensity', intensity.toString());
 
-  child.on('error', (err) => {
-    console.error(`[BeautifyAI] ❌ Failed to start CodeFormer process: ${err.message}`);
-    _safeRemove(req.file.path);
-    _safeRemove(beforePath);
-    _safeRemove(afterPath);
-    // Don't res.status(500) if headers already sent, but let's assume they aren't
-    if (!res.headersSent) {
-      return res.status(500).json({ success: false, message: 'Failed to start AI engine.' });
-    }
-  });
+    const fastapiUrl = `http://127.0.0.1:${process.env.FASTAPI_PORT || 8000}/api/beautify`;
+    console.log(`[BeautifyAI] 🚀 Proxying /api/beautify request to FastAPI: ${fastapiUrl}`);
 
-  child.on('close', (code) => {
-    _safeRemove(req.file.path); // Remove multer initial chunk
+    const response = await axios.post(fastapiUrl, form, {
+      headers: {
+        ...form.getHeaders()
+      },
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity
+    });
 
-    if (outData.includes("NO_FACE_DETECTED")) {
-      _safeRemove(beforePath);
-      _safeRemove(afterPath);
-      return res.status(400).json({ success: false, message: 'No human face detected in the image. Please upload a clear photo of a person.' });
-    }
+    _safeRemove(inputPath);
+    return res.json(response.data);
+  } catch (error) {
+    console.error(`[BeautifyAI] ❌ FastAPI CodeFormer proxy failed: ${error.message}`);
+    _safeRemove(inputPath);
 
-    if (code !== 0 || !fs.existsSync(afterPath)) {
-      console.warn(`[BeautifyAI] ⚠️ CodeFormer failed (code ${code}). Serving Pillow-enhanced fallback.`);
-      // Run Pillow fallback via inference.py so user still gets an enhanced image
-      const modelDir = MODEL_DIR;
-      const fbCmd = `python inference.py -i "${beforePath}" -o "${afterPath}" -intensity 0.5 -w "${CHECKPOINT_PATH}"`;
-      exec(fbCmd, { cwd: modelDir, timeout: 60000 }, (fbErr) => {
-        // Whether Pillow fallback worked or not, always serve something
-        const afterExists = fs.existsSync(afterPath);
-        try {
-          const beforeEncoded = _base64Encode(beforePath);
-          const afterEncoded = afterExists ? _base64Encode(afterPath) : beforeEncoded;
-          _safeRemove(beforePath);
-          if (afterExists) _safeRemove(afterPath);
-          return res.json({
-            success: true,
-            fallback: true,
-            message: 'Enhancement applied (fallback mode)',
-            before_url: `data:image/jpeg;base64,${beforeEncoded}`,
-            after_url:  `data:image/jpeg;base64,${afterEncoded}`
-          });
-        } catch (encErr) {
-          _safeRemove(beforePath);
-          if (afterExists) _safeRemove(afterPath);
-          return res.status(500).json({ success: false, message: 'Error serving fallback image.' });
-        }
-      });
-      return; // Exit early – response is handled in exec callback
-    }
-
-    try {
-      const beforeEncoded = _base64Encode(beforePath);
-      const afterEncoded = _base64Encode(afterPath);
-
-      // Cleanup temporary files after they have been encoded to base64
-      _safeRemove(beforePath);
-      _safeRemove(afterPath);
-
-      console.log(`[BeautifyAI] ✅ Processed successfully. Images removed from temp_images.`);
+    if (error.response) {
+      const status = error.response.status;
+      const data = error.response.data;
+      console.error(`[BeautifyAI]    FastAPI CodeFormer responded with status ${status}:`, data);
       
-      return res.json({
-        success: true,
-        message: 'Skin beautification completed using CodeFormer',
-        before_url: `data:image/jpeg;base64,${beforeEncoded}`,
-        after_url: `data:image/jpeg;base64,${afterEncoded}`
-      });
-    } catch (err) {
-      // Ensure we clean up even if an error occurs during encoding
-      _safeRemove(beforePath);
-      _safeRemove(afterPath);
-      return res.status(500).json({ success: false, message: 'Error processing response' });
+      if (status === 400) {
+        return res.status(400).json({ 
+          success: false, 
+          message: data.detail || 'No human face detected in the image. Please upload a clear photo of a person.' 
+        });
+      }
+      return res.status(status).json({ success: false, message: data.detail || 'Error from AI Engine.' });
     }
-  });
+
+    return res.status(500).json({ success: false, message: `Failed to communicate with AI engine: ${error.message}` });
+  }
 });
 
 // ── Chat Proxy Endpoint ───────────────────────────────────────────────

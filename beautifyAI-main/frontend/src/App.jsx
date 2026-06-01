@@ -6,6 +6,8 @@ import {
   Wand2, Image, Check, Menu, X, MessageCircle, Send, Loader2
 } from 'lucide-react';
 
+const API_BASE_URL = "https://beautify-backend1.onrender.com";
+
 // ── EmailJS credentials ─────────────────────────────────────────────
 // 1. Sign up free at https://www.emailjs.com
 // 2. Create an Email Service (Gmail recommended) → copy Service ID
@@ -97,7 +99,7 @@ function LoginModal({ onClose, onLogin }) {
     if (!password) return showToast('Please enter your password.');
 
     try {
-      const res = await fetch('/api/login', {
+      const res = await fetch(`${API_BASE_URL}/api/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password }),
@@ -122,7 +124,7 @@ function LoginModal({ onClose, onLogin }) {
     if (signupPwd.length < 8) return showToast('Password must be at least 8 characters.');
 
     try {
-      const res = await fetch('/api/signup', {
+      const res = await fetch(`${API_BASE_URL}/api/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -161,7 +163,7 @@ function LoginModal({ onClose, onLogin }) {
 
     setIsSendingReset(true);
     try {
-      const res = await fetch('/api/forgot-password', {
+      const res = await fetch(`${API_BASE_URL}/api/forgot-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: forgotEmail.trim() }),
@@ -199,7 +201,7 @@ function LoginModal({ onClose, onLogin }) {
 
     setIsVerifyingOtp(true);
     try {
-      const res = await fetch('/api/verify-otp', {
+      const res = await fetch(`${API_BASE_URL}/api/verify-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: forgotEmail.trim(), otp: resetOtp }),
@@ -227,7 +229,7 @@ function LoginModal({ onClose, onLogin }) {
 
     setIsResetting(true);
     try {
-      const res = await fetch('/api/reset-password', {
+      const res = await fetch(`${API_BASE_URL}/api/reset-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: forgotEmail.trim(), otp: resetOtp, password: resetNewPassword }),
@@ -1904,7 +1906,7 @@ function UploadPage({ onBack }) {
     formData.append('intensity', intensity.toString());
 
     try {
-      const response = await fetch('/api/beautify', {
+      const response = await fetch(`${API_BASE_URL}/api/beautify`, {
         method: 'POST',
         body: formData,
       });
@@ -2297,7 +2299,7 @@ function ChatAssistant() {
     setIsLoading(true);
 
     try {
-      const response = await fetch('/chat', {
+      const response = await fetch(`${API_BASE_URL}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2465,7 +2467,7 @@ function ResetPasswordPage({ token }) {
     setStatus({ type: '', message: '' });
 
     try {
-      const res = await fetch(`/api/reset-password/${token}`, {
+      const res = await fetch(`${API_BASE_URL}/api/reset-password/${token}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
