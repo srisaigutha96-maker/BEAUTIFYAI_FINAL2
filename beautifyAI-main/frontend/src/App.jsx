@@ -6,7 +6,7 @@ import {
   Wand2, Image, Check, Menu, X, MessageCircle, Send, Loader2
 } from 'lucide-react';
 
-const API_BASE_URL = "https://beautify-backend1.onrender.com";
+const API_BASE_URL = "https://beautifyai-final2.onrender.com";
 
 // ── EmailJS credentials ─────────────────────────────────────────────
 // 1. Sign up free at https://www.emailjs.com
